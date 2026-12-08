@@ -66,7 +66,7 @@ under 100 %: 10 V of 12 V = 83 %.
     [ "chip1:M2", "motor1:M2", "green", [ "h0" ] ]
   ],
   "dependencies": {
-    "chip-motor": "github:DarwinWasWrong/wokwi-motor-chip@2.1.0",
+    "chip-motor": "github:DarwinWasWrong/wokwi-motor-chip@2.2.0",
     "chip-moduleLN298": "github:DarwinWasWrong/wokwi-LN298module-chip@3.0.0"
   }
 }
