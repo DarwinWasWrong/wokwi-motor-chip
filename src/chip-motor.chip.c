@@ -102,13 +102,16 @@ typedef struct {
 //    never restarted it, so the display froze after the first stop)
 //  - BRAKE (both inputs high, as the L298N chip outputs on brake):
 //    no arrows and a full red bar
-//  - 100 % = attribute "fullScaleVoltage" (default 10 V = 12 V supply - 2 V drop)
+//  - 100 % = control / attribute "supplyVoltage" (default 12 V): the bar shows
+//    the average motor voltage as a percentage of the supply. With the L298N
+//    chip (12 V supply, 2 V drop) full speed therefore shows 83 % (10 / 12).
+//    The slider can be changed while the simulation runs.
 //  - speed bar is clamped to the box and cleared when stopped
 // ---------------------------------------------------------------------------
 
 #define SAMPLE_US           200     // sample period (µs)
 #define SAMPLES_PER_UPDATE  100     // 100 x 200 µs = 20 ms averaging window
-#define DEFAULT_FULL_SCALE  10.0f   // volts shown as 100 % (L298N chip: supplyVoltage - voltageDrop)
+#define DEFAULT_SUPPLY_V    12.0f   // supply voltage shown as 100 %
 #define ON_THRESHOLD        0.25f   // average volts counted as "driven"
 
 #define BAR_W 50
@@ -154,7 +157,7 @@ typedef struct {
   rgba_t black;
   rgba_t red;
 
-  uint32_t full_scale_attr;   // "fullScaleVoltage" attribute
+  uint32_t supply_attr;       // "supplyVoltage" control / attribute
   timer_t timer_sample;
 } chip_state_t;
 
@@ -174,8 +177,8 @@ void chip_init(void) {
 
   chip->pin_M1 = pin_init("M1", ANALOG);
   chip->pin_M2 = pin_init("M2", ANALOG);
-  chip->full_scale_attr = attr_init_float("fullScaleVoltage", DEFAULT_FULL_SCALE);
-  printf("Motor full scale = %.1f V\n", attr_read_float(chip->full_scale_attr));
+  chip->supply_attr = attr_init_float("supplyVoltage", DEFAULT_SUPPLY_V);
+  printf("Motor supply = %.1f V (shown as 100 %%)\n", attr_read_float(chip->supply_attr));
 
   chip->white  = (rgba_t){ .r = 0xff, .g = 0xff, .b = 0xff, .a = 0xff };
   chip->purple = (rgba_t){ .r = 0xff, .g = 0x00, .b = 0xff, .a = 0xff };
@@ -223,7 +226,7 @@ static void chip_timer_sample(void *user_data) {
 
   uint8_t percent = 0;
   if (state == ST_DIR_M1 || state == ST_DIR_M2) {
-    float vref = attr_read_float(chip->full_scale_attr);
+    float vref = attr_read_float(chip->supply_attr);   // read every window: live slider
     if (vref < 0.1f) vref = 0.1f;
     float p = absf(m1 - m2) / vref * 100.0f + 0.5f;
     percent = p > 100.0f ? 100 : (uint8_t)p;

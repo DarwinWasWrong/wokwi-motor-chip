@@ -31,13 +31,20 @@ where X.X.X is the release version, e.g. `2.1.0`.
 
 The terminals are sampled every 200 µs and averaged over 20 ms, so a PWM
 output shows a steady speed. The bar is the average voltage as a percentage
-of `fullScaleVoltage`.
+of the supply voltage.
 
-### Attributes
+### Control
+
+Click the motor while the simulation runs to change it, or set a starting
+value in `"attrs"`, e.g. `"attrs": { "supplyVoltage": "9" }`:
 
 | Id | Default | Meaning |
 |---|---|---|
-| `fullScaleVoltage` | 10 | volts shown as 100 % (the L298N chip gives 12 V supply - 2 V drop = 10 V) |
+| `supplyVoltage` | 12 | max supply voltage, shown as 100 % (1 - 35 V) |
+
+Set it to the same value as the L298N chip's `supplyVoltage`. The L298N loses
+`voltageDrop` (2 V by default) in the bridge, so full speed shows a little
+under 100 %: 10 V of 12 V = 83 %.
 
 ### Example
 
@@ -64,6 +71,12 @@ of `fullScaleVoltage`.
   }
 }
 ```
+
+### Changes in 2.2.0
+
+- New `supplyVoltage` control (slider, default 12 V): the speed bar is the
+  percentage of the supply voltage. Replaces the fixed `fullScaleVoltage`
+  attribute (10 V) from 2.1.0.
 
 ### Changes in 2.1.0
 
