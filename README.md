@@ -1,7 +1,7 @@
 ## DC motor display for Wokwi
 
 A custom chip that shows what a DC motor is doing from the voltages on its two
-terminals: a direction arrow and a speed bar. Made to go with the
+terminals: a turning gear, a direction arrow, a speed bar and the speed in RPM. Made to go with the
 [L298N module chip](https://github.com/DarwinWasWrong/wokwi-LN298module-chip),
 but any analog (DAC) output works.
 
@@ -31,16 +31,22 @@ where X.X.X is the release version, e.g. `2.1.0`.
 
 The terminals are sampled every 200 µs and averaged over 20 ms, so a PWM
 output shows a steady speed. The bar is the average voltage as a percentage
-of the supply voltage.
+of the supply voltage, and the speed is that percentage of `maxRPM`, e.g.
+6 V of 12 V with `maxRPM` 1000 = 500 RPM.
 
-### Control
+The gear turns clockwise forward and anticlockwise in reverse, at a speed
+proportional to the RPM. `maxRPM` is limited to 1000 so the gear stays
+readable instead of strobing.
 
-Click the motor while the simulation runs to change it, or set a starting
-value in `"attrs"`, e.g. `"attrs": { "supplyVoltage": "9" }`:
+### Controls
+
+Click the motor while the simulation runs to change them, or set starting
+values in `"attrs"`, e.g. `"attrs": { "supplyVoltage": "9", "maxRPM": "300" }`:
 
 | Id | Default | Meaning |
 |---|---|---|
-| `supplyVoltage` | 12 | max supply voltage, shown as 100 % (1 - 35 V) |
+| `supplyVoltage` | 12 | supply voltage, shown as 100 % and max RPM (1 - 35 V) |
+| `maxRPM` | 1000 | speed at the full supply voltage (10 - 1000 RPM) |
 
 Set it to the same value as the L298N chip's `supplyVoltage`. The L298N loses
 `voltageDrop` (2 V by default) in the bridge, so full speed shows a little
@@ -73,6 +79,9 @@ under 100 %: 10 V of 12 V = 83 %.
 ```
 
 ### Changes in 2.2.0
+
+- Update (Dec 2026, same version): turning gear graphic, new `maxRPM`
+  control and RPM readout. The display is 60 x 76 (was 60 x 50).
 
 - New `supplyVoltage` control (slider, default 12 V): the speed bar is the
   percentage of the supply voltage. Replaces the fixed `fullScaleVoltage`

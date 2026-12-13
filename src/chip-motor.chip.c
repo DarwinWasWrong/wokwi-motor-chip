@@ -15,9 +15,11 @@
 #include "wokwi-api.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
+#include <stdbool.h>
 
-#define BOARD_HEIGHT 50
-#define BOARD_WIDTH 100
+#define BOARD_HEIGHT 76
+#define BOARD_WIDTH 60
 
 
 // left arrow
@@ -112,10 +114,28 @@ typedef struct {
 #define SAMPLE_US           200     // sample period (µs)
 #define SAMPLES_PER_UPDATE  100     // 100 x 200 µs = 20 ms averaging window
 #define DEFAULT_SUPPLY_V    12.0f   // supply voltage shown as 100 %
+#define DEFAULT_MAX_RPM   1000.0f   // RPM at 100 %
+#define LIMIT_MAX_RPM     1000.0f   // highest maxRPM accepted
 #define ON_THRESHOLD        0.25f   // average volts counted as "driven"
 
-#define BAR_W 50
-#define BAR_H 15
+#define BAR_W 36
+#define BAR_H 12
+
+// Gear graphic (2026-12): a grey motor body with a cyan gear that turns with
+// the speed - clockwise for M1 (forward), anticlockwise for M2 (reverse).
+#define GEAR_CX        30
+#define GEAR_CY        25
+#define BODY_R         23.0f    // grey motor body
+#define TOOTH_R        19.5f    // gear tooth tips
+#define ROOT_R         15.5f    // gear body
+#define TEETH          12
+#define HOLE_ORBIT      7.0f    // distance of the 4 holes from the centre
+#define HOLE_R          3.6f
+#define HUB_R           2.0f
+#define MAX_DEG_PER_UPDATE 12.0f   // rotation per 20 ms window at LIMIT_MAX_RPM:
+                                   // the gear turns in proportion to the RPM,
+                                   // and more than this would strobe on screen
+#define RPM_TEXT_Y     69          // "1000 RPM" line under the speed bar
 
 typedef enum {
   ST_STOPPED = 0,
@@ -158,8 +178,18 @@ typedef struct {
   rgba_t red;
 
   uint32_t supply_attr;       // "supplyVoltage" control / attribute
+  uint32_t rpm_attr;          // "maxRPM" control / attribute
+  int32_t  drawn_rpm;         // RPM shown, -1 = not drawn yet
   timer_t timer_sample;
+
+  float angle;                // gear rotation, degrees (clockwise on screen)
+  float drawn_angle;          // angle last drawn, < 0 = not drawn yet
 } chip_state_t;
+
+static void draw_gear(chip_state_t *chip);
+static void draw_rpm(chip_state_t *chip, int32_t rpm);
+static void put_pixel(chip_state_t *chip, uint32_t x, uint32_t y, rgba_t c);
+static int32_t current_rpm(chip_state_t *chip, uint8_t percent);
 
 static void draw_right_arrow(chip_state_t *chip, uint32_t row_start, uint32_t col_start, uint8_t wipe);
 static void draw_left_arrow(chip_state_t *chip, uint32_t row_start, uint32_t col_start, uint8_t wipe);
@@ -178,7 +208,9 @@ void chip_init(void) {
   chip->pin_M1 = pin_init("M1", ANALOG);
   chip->pin_M2 = pin_init("M2", ANALOG);
   chip->supply_attr = attr_init_float("supplyVoltage", DEFAULT_SUPPLY_V);
-  printf("Motor supply = %.1f V (shown as 100 %%)\n", attr_read_float(chip->supply_attr));
+  chip->rpm_attr    = attr_init_float("maxRPM", DEFAULT_MAX_RPM);
+  printf("Motor supply = %.1f V (shown as 100 %%), max %ld RPM\n",
+         attr_read_float(chip->supply_attr), (long)current_rpm(chip, 100));
 
   chip->white  = (rgba_t){ .r = 0xff, .g = 0xff, .b = 0xff, .a = 0xff };
   chip->purple = (rgba_t){ .r = 0xff, .g = 0x00, .b = 0xff, .a = 0xff };
@@ -188,13 +220,18 @@ void chip_init(void) {
   chip->framebuffer = framebuffer_init(&chip->fb_w, &chip->fb_h);
   printf("Framebuffer: fb_w=%d, fb_h=%d\n", chip->fb_w, chip->fb_h);
 
-  chip->motor_x             = 5;
-  chip->motor_arrow_y       = 5;
-  chip->motor_right_arrow_x = chip->motor_x + 40;
+  // gear on top, arrows either side of the speed bar below it
+  chip->motor_x             = 1;
+  chip->motor_arrow_y       = 52;
+  chip->motor_right_arrow_x = chip->fb_w - 1 - RIGHT_WIDTH;
   chip->motor_left_arrow_x  = chip->motor_x;
-  chip->speed_bar_x         = chip->motor_x;
-  chip->speed_bar_y         = chip->motor_arrow_y + 20;
+  chip->speed_bar_x         = 12;
+  chip->speed_bar_y         = 53;
 
+  chip->drawn_angle = -1.0f;
+  draw_gear(chip);
+  chip->drawn_rpm = -1;
+  draw_rpm(chip, 0);
   chip->motor_state = ST_UNKNOWN;           // force the first draw
   update_display(chip, ST_STOPPED, 0);
 
@@ -233,6 +270,130 @@ static void chip_timer_sample(void *user_data) {
   }
 
   update_display(chip, state, percent);
+  draw_rpm(chip, current_rpm(chip, chip->percent));   // also follows the max RPM slider
+
+  // turn the gear: speed proportional to the motor voltage
+  if (state == ST_DIR_M1 || state == ST_DIR_M2) {
+    float step = MAX_DEG_PER_UPDATE * current_rpm(chip, percent) / LIMIT_MAX_RPM;
+    chip->angle += state == ST_DIR_M1 ? step : -step;
+    if (chip->angle >= 360.0f) chip->angle -= 360.0f;
+    if (chip->angle < 0.0f)    chip->angle += 360.0f;
+    draw_gear(chip);
+  }
+}
+
+// The motor body and gear, drawn one row at a time.
+static void draw_gear(chip_state_t *chip) {
+  if (chip->angle == chip->drawn_angle) return;
+
+  static const rgba_t body    = { 0xC8, 0xC8, 0xC8, 0xFF };
+  static const rgba_t outline = { 0x60, 0x60, 0x60, 0xFF };
+  static const rgba_t gear    = { 0x09, 0xC5, 0xF4, 0xFF };
+  static const rgba_t tab     = { 0x50, 0x50, 0x50, 0xFF };
+  static const rgba_t none    = { 0, 0, 0, 0 };
+
+  const float pi  = 3.14159265f;
+  const float rot = chip->angle * pi / 180.0f;
+  const float tooth_pitch = 2.0f * pi / TEETH;
+
+  // hole centres, turning with the gear
+  float hx[4], hy[4];
+  for (int i = 0; i < 4; i++) {
+    float a = rot + i * pi / 2.0f + pi / 4.0f;
+    hx[i] = HOLE_ORBIT * cosf(a);
+    hy[i] = HOLE_ORBIT * sinf(a);
+  }
+
+  int r0 = GEAR_CY - (int)BODY_R - 2;
+  int r1 = GEAR_CY + (int)BODY_R + 1;
+  int c0 = GEAR_CX - (int)BODY_R - 1;
+  int w  = 2 * (int)BODY_R + 3;
+  rgba_t row[64];
+
+  for (int y = r0; y <= r1; y++) {
+    if (y < 0 || (uint32_t)y >= chip->fb_h) continue;
+    for (int i = 0; i < w; i++) {
+      int x = c0 + i;
+      float dx = x - GEAR_CX + 0.5f, dy = y - GEAR_CY + 0.5f;
+      float d2 = dx * dx + dy * dy;
+      rgba_t c = none;
+
+      if (dy < -BODY_R + 1.5f && dx > -6 && dx < 6) c = tab;  // connector tab on top
+      if (d2 <= (BODY_R + 1) * (BODY_R + 1)) c = outline;
+      if (d2 <= BODY_R * BODY_R) {
+        c = body;
+        float d = sqrtf(d2);
+        bool in_gear = d <= ROOT_R;
+        if (!in_gear && d <= TOOTH_R) {
+          // tooth when the angle (relative to the gear) is in the first half of
+          // a pitch; the tip is narrower than the root
+          float a = atan2f(dy, dx) - rot;
+          float f = fmodf(a / tooth_pitch, 1.0f);
+          if (f < 0) f += 1.0f;
+          float half = 0.25f - 0.08f * (d - ROOT_R) / (TOOTH_R - ROOT_R);
+          in_gear = f > 0.5f - half && f < 0.5f + half;
+        }
+        if (in_gear) {
+          c = gear;
+          if (d2 <= HUB_R * HUB_R) c = body;
+          for (int h = 0; h < 4; h++) {
+            float ex = dx - hx[h], ey = dy - hy[h];
+            if (ex * ex + ey * ey <= HOLE_R * HOLE_R) c = body;
+          }
+        }
+      }
+      row[i] = c;
+    }
+    int start = c0 < 0 ? -c0 : 0;
+    int n = w - start;
+    if (c0 + start + n > (int)chip->fb_w) n = (int)chip->fb_w - (c0 + start);
+    if (n > 0)
+      buffer_write(chip->framebuffer, ((uint32_t)y * chip->fb_w + (uint32_t)(c0 + start)) * 4,
+                   (uint8_t *)&row[start], (uint32_t)n * sizeof(rgba_t));
+  }
+  chip->drawn_angle = chip->angle;
+}
+
+// RPM = percentage of the supply voltage reaching the motor x max RPM
+static int32_t current_rpm(chip_state_t *chip, uint8_t percent) {
+  float max_rpm = attr_read_float(chip->rpm_attr);
+  if (max_rpm < 0) max_rpm = 0;
+  if (max_rpm > LIMIT_MAX_RPM) max_rpm = LIMIT_MAX_RPM;   // keeps the gear readable
+  return (int32_t)(max_rpm * percent / 100.0f + 0.5f);
+}
+
+// 3x5 font: digits, then R P M
+static const uint8_t FONT[13][5] = {
+  {7,5,5,5,7}, {2,6,2,2,7}, {7,1,7,4,7}, {7,1,7,1,7}, {5,5,7,1,1},
+  {7,4,7,1,7}, {7,4,7,5,7}, {7,1,1,1,1}, {7,5,7,5,7}, {7,5,7,1,7},
+  {6,5,6,5,5}, {6,5,6,4,4}, {5,7,7,5,5},
+};
+
+// "<rpm> RPM", centred under the speed bar
+static void draw_rpm(chip_state_t *chip, int32_t rpm) {
+  if (rpm == chip->drawn_rpm) return;
+  static const rgba_t text = { 0xFF, 0xFF, 0xFF, 0xFF };
+  static const rgba_t none = { 0, 0, 0, 0 };
+
+  int glyphs[12], n = 0;
+  char digits[12];
+  int nd = snprintf(digits, sizeof digits, "%ld", (long)(rpm < 0 ? 0 : rpm));
+  for (int i = 0; i < nd && n < 8; i++) glyphs[n++] = digits[i] - '0';
+  glyphs[n++] = -1;                           // space
+  glyphs[n++] = 10; glyphs[n++] = 11; glyphs[n++] = 12;
+
+  int width = n * 4 - 1;
+  int x0 = ((int)chip->fb_w - width) / 2;
+  for (uint32_t y = RPM_TEXT_Y; y < RPM_TEXT_Y + 5; y++)        // clear the line
+    for (uint32_t x = 0; x < chip->fb_w; x++) put_pixel(chip, x, y, none);
+  for (int g = 0; g < n; g++) {
+    if (glyphs[g] < 0) continue;
+    for (int r = 0; r < 5; r++)
+      for (int b = 0; b < 3; b++)
+        if (FONT[glyphs[g]][r] & (4 >> b))
+          put_pixel(chip, x0 + g * 4 + b, RPM_TEXT_Y + r, text);
+  }
+  chip->drawn_rpm = rpm;
 }
 
 static void update_display(chip_state_t *chip, uint8_t state, uint8_t percent) {
@@ -242,7 +403,7 @@ static void update_display(chip_state_t *chip, uint8_t state, uint8_t percent) {
 
   if (state != chip->motor_state) {
     static const char *names[] = { "STOPPED", "FORWARD (M1, right arrow)", "REVERSE (M2, left arrow)", "BRAKE" };
-    printf("Motor: %s %d%%\n", names[state], percent);
+    printf("Motor: %s %d%% (%ld RPM)\n", names[state], percent, (long)current_rpm(chip, percent));
   }
 
   draw_left_arrow (chip, chip->motor_arrow_y, chip->motor_left_arrow_x,  state == ST_DIR_M2 ? 0 : 1);
