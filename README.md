@@ -95,3 +95,10 @@ under 100 %: 10 V of 12 V = 83 %.
 - Brake (both terminals driven) shows a full red bar.
 - New `fullScaleVoltage` attribute; the speed bar stays inside its box and
   clears when stopped.
+
+### Credits
+
+Original chip by Darwin WasWrong. The 2.1.0 and 2.2.0 changes (averaged PWM
+display, brake, supply voltage control, the turning gear graphic, the max RPM
+control and the RPM readout) were made by Claude (Anthropic's AI model, using
+Claude Code), working with Darwin WasWrong.
